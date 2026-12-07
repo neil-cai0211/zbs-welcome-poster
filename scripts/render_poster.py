@@ -65,7 +65,7 @@ def wrap(text, font, width, chinese):
     return lines
 
 
-def fit(text, chinese, size, width, height, font_dir, *, fixed_line=False):
+def fit(text, chinese, size, width, height, font_dir, *, fixed_line=False, max_lines=None):
     for pt in ((size,) if fixed_line else range(size, 17, -1)):
         font = ImageFont.truetype(str(font_dir / ("msyhbd.ttc" if chinese else "bahnschrift.ttf")), pt)
         if not chinese:
@@ -73,6 +73,8 @@ def fit(text, chinese, size, width, height, font_dir, *, fixed_line=False):
         lines = text.splitlines() if fixed_line else wrap(text, font, width, chinese)
         if fixed_line and len(lines) != 1:
             break
+        if max_lines and len(lines) > max_lines:
+            continue
         leading = round(pt * (1.22 if chinese else 1.1))
         boxes = [font.getbbox(line, anchor="ls") for line in lines]
         left = min(b[0] for b in boxes)
@@ -207,6 +209,63 @@ def fit_photo(path, bounds, mode):
     return image, left + round((width-image.width)/2), bottom-image.height
 
 
+def move_movie_divider(doc, composite, offset):
+    # Only the standard flat-red panel has a known background behind the line.
+    divider = next((layer for layer in doc.descendants()
+                    if layer.name == "形状 1" and layer.kind == "shape"
+                    and layer.bbox == (71, 512, 543, 518)), None)
+    if divider is None or not divider.vector_mask:
+        return False
+    left, top, right, bottom = divider.bbox
+    target = (left, top + offset, right, bottom + offset)
+    fill = composite.crop(target)
+    if fill.getcolors(1) != [(fill.width * fill.height, (223, 55, 37, 255))]:
+        return False
+    line = composite.crop(divider.bbox)
+    composite.paste(fill, (left, top))
+    composite.paste(line, target[:2])
+    for path in divider.vector_mask.paths:
+        for knot in path:
+            for key in ("anchor", "preceding", "leaving"):
+                y, x = getattr(knot, key)
+                setattr(knot, key, (y + offset / doc.height, x))
+    divider._record.top += offset
+    divider._record.bottom += offset
+    reference = divider.tagged_blocks.get_data(Tag.REFERENCE_POINT)
+    if reference is not None:
+        reference[1] += offset
+    return True
+
+
+def flow_movie_title(rows, doc, composite, font_dir):
+    title = next(row for row in rows if row[0] == "电影 EN")
+    _, value, _, top, size, width, _ = title
+    # Reserve room for up to three lines before allowing a smaller font.
+    lines, title_pt, _, image, _ = fit(value, False, size, width, 132, font_dir, max_lines=3)
+    if len(lines) < 2:
+        return rows
+    chinese_top = max(451, top + image.height + 17)
+    extra = chinese_top - 451
+    if not move_movie_divider(doc, composite, 35 + extra):
+        return rows
+    hobby_shift = 30 + extra
+    adjusted = []
+    for label, text, x, y, pt, w, h in rows:
+        if label == "电影 EN":
+            text, pt, h = "\n".join(lines), title_pt, 132
+        elif label == "电影 CN":
+            y, h = chinese_top, 75
+        elif label in ("栏目 爱好 EN", "栏目 爱好 CN", "爱好 EN"):
+            y += hobby_shift
+            if label == "爱好 EN":
+                h = 85
+        elif label == "爱好 CN":
+            y += hobby_shift + 12
+            h = 934 - y  # leave a gap above the fixed motto divider at y=952
+        adjusted.append((label, text, x, y, pt, w, h))
+    return adjusted
+
+
 def render_variant(fields, styles, template, portrait, config, font_dir, output, stem):
     doc = PSDImage.open(template)
     if doc._record.header.depth != 8 or doc.pil_mode != "RGB":
@@ -214,6 +273,8 @@ def render_variant(fields, styles, template, portrait, config, font_dir, output,
     rows, bounds, mode = read_layout(config, doc.size, fields)
     with Image.open(template) as source:
         composite = source.convert("RGBA")
+    if config.get("text_boxes") == "sales":
+        rows = flow_movie_title(rows, doc, composite, font_dir)
     expected = {}
     for index, (label, value, x, y, size, w, h) in enumerate(rows):
         chinese = label.endswith(" CN")
