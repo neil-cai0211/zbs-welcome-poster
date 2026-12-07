@@ -29,7 +29,7 @@ console.log(status); // 仅字段名与图片数量
 
 ## 整理输入和输出
 
-把已核实的内容和翻译整理成 UTF-8 JSON。必填键为 `department`（当前值“销售线”）、`name_cn`、`name_en`（含姓氏）、`movie_cn`、`movie_en`、`hobby_cn`、`hobby_en`、`motto_cn`、`motto_en`。必要时可在座右铭中使用换行。正式制图缺哪项就报告哪项，不拿占位符生成成品。
+把已核实的内容和翻译整理成 UTF-8 JSON。必填键为 `department`（“销售线”或“研发部后端组”）、`name_cn`、`name_en`（含姓氏）、`movie_cn`、`movie_en`、`hobby_cn`、`hobby_en`、`motto_cn`、`motto_en`。研发部后端组还需填写 `"position": "主管"`；销售线沿用原有输入。标准红框五行的左边界为 x = 1146，三行英文的上边界分别为 y = 1235、1303、1371，可用宽度为 512 px。使用自定义证件照框位时按模板实测坐标排版，并为每行 51 pt 英文留足空间。必要时可在座右铭中使用换行。正式制图缺哪项就报告哪项，不拿占位符生成成品。
 
 ```powershell
 $py = Join-Path $env:LOCALAPPDATA 'zbs-welcome-poster\venv\Scripts\python.exe'

@@ -1,4 +1,4 @@
-"""Render fixed-type sales welcome posters using local PSD masters."""
+"""Render fixed-type welcome posters using local PSD masters."""
 import argparse
 import copy
 import json
@@ -16,6 +16,13 @@ from psd_tools.constants import Compression, Resource, Tag
 from psd_tools.psd import engine_data as E
 
 
+ROLE_TEXT = {
+    "销售线": ("SALES DPT.", "TELESALES", "销售线     初级销售代表"),
+    "研发部后端组": ("R&D DPT.", "BACKEND TEAM LEAD", "研发部后端组     主管"),
+}
+ENGLISH_IDENTITY_LAYERS = {"姓名 EN", "部门 EN", "岗位 EN"}
+
+
 def load_fields(path):
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     keys = ("name_cn", "name_en", "department", "movie_cn", "movie_en",
@@ -25,8 +32,10 @@ def load_fields(path):
         if not isinstance(value, str) or value.strip() in ("", "-", "—", "--"):
             raise ValueError(f"缺少海报字段 {key}")
         data[key] = value.strip().upper()
-    if data["department"] != "销售线":
+    if data["department"] not in ROLE_TEXT:
         raise ValueError("遇到新部门，请先确认中英文部门和岗位映射")
+    if data["department"] == "研发部后端组" and data.get("position") != "主管":
+        raise ValueError("研发部后端组仅确认了主管岗位，请核对 position")
     if len(data["name_en"].split()) < 2:
         raise ValueError("姓名栏需要英文名和已确认的姓氏拼写")
     return data
@@ -56,12 +65,14 @@ def wrap(text, font, width, chinese):
     return lines
 
 
-def fit(text, chinese, size, width, height, font_dir):
-    for pt in range(size, 17, -1):
+def fit(text, chinese, size, width, height, font_dir, *, fixed_line=False):
+    for pt in ((size,) if fixed_line else range(size, 17, -1)):
         font = ImageFont.truetype(str(font_dir / ("msyhbd.ttc" if chinese else "bahnschrift.ttf")), pt)
         if not chinese:
             font.set_variation_by_name("Bold")
-        lines = wrap(text, font, width, chinese)
+        lines = text.splitlines() if fixed_line else wrap(text, font, width, chinese)
+        if fixed_line and len(lines) != 1:
+            break
         leading = round(pt * (1.22 if chinese else 1.1))
         boxes = [font.getbbox(line, anchor="ls") for line in lines]
         left = min(b[0] for b in boxes)
@@ -77,6 +88,8 @@ def fit(text, chinese, size, width, height, font_dir):
             if not box:
                 break
             return lines, pt, leading, canvas.crop(box), (3-left-box[0], 3-top-box[1])
+    if fixed_line:
+        raise ValueError(f"红框英文须以 {size} pt 单行排入，请确认姓名写法或调整模板框宽")
     raise ValueError("原文按可读字号无法完整放入栏目，请确认是否精简")
 
 
@@ -114,6 +127,7 @@ def type_data(prototype, lines, pt, leading, anchor, image, chinese, index):
 
 
 def text_boxes(v):
+    dept_en, job_en, dept_job_cn = ROLE_TEXT[v["department"]]
     # Coordinates and maxima are measured on the 1700 px, 72 ppi sales sample.
     return [
         ("栏目 电影 EN","FAVORITE\nMOVIE",74,240,43,250,89),
@@ -128,11 +142,11 @@ def text_boxes(v):
         ("爱好 CN",v["hobby_cn"],73,760,35,510,174),
         ("座右铭 EN",v["motto_en"],73,1112,39,510,133),
         ("座右铭 CN",v["motto_cn"],73,1270,36,510,113),
-        ("姓名 EN",v["name_en"],1169,1234,53,452,48),
-        ("部门 EN","SALES DPT.",1169,1303,51,450,45),
-        ("岗位 EN","TELESALES",1169,1371,51,445,45),
-        ("姓名 CN",v["name_cn"],1171,1449,36,430,40),
-        ("部门和岗位 CN","销售线     初级销售代表",1171,1500,35,460,40),
+        ("姓名 EN",v["name_en"],1146,1235,51,512,48),
+        ("部门 EN",dept_en,1146,1303,51,512,45),
+        ("岗位 EN",job_en,1146,1371,51,512,45),
+        ("姓名 CN",v["name_cn"],1146,1449,36,430,40),
+        ("部门和岗位 CN",dept_job_cn,1146,1500,35,460,40),
     ]
 
 
@@ -203,7 +217,8 @@ def render_variant(fields, styles, template, portrait, config, font_dir, output,
     expected = {}
     for index, (label, value, x, y, size, w, h) in enumerate(rows):
         chinese = label.endswith(" CN")
-        lines, pt, leading, image, (ax,ay) = fit(value, chinese, size, w, h, font_dir)
+        lines, pt, leading, image, (ax,ay) = fit(
+            value, chinese, size, w, h, font_dir, fixed_line=label in ENGLISH_IDENTITY_LAYERS)
         layer = place_layer(doc, composite, image, label, x, y, index)
         layer.tagged_blocks[Tag.TYPE_TOOL_OBJECT_SETTING] = type_data(
             styles[1 if chinese else 0], lines, pt, leading, (x,y,ax,ay), image, chinese, 100+index)
